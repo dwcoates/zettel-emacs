@@ -87,6 +87,13 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
                                 autorelease];
       self.navigationDelegate = self;
       self.UIDelegate = self;
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 130300
+      /* Let Safari's Web Inspector attach (Develop menu), so the web
+         content process's JS heap can be snapshotted.  WebKit made a
+         web view inspectable only on request from macOS 13.3.  */
+      if (@available (macOS 13.3, *))
+        self.inspectable = YES;
+#endif
       self.customUserAgent =
         @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_6)"
         @" AppleWebKit/603.3.8 (KHTML, like Gecko)"
