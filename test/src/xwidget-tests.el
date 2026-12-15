@@ -37,7 +37,7 @@ on an idle host.")
 (defun xwidget-tests--available-p ()
   "Non-nil when this Emacs can show a webkit xwidget."
   (and (featurep 'xwidget-internal)
-       (fboundp 'xwidget-webkit-attach-hidden)
+       (featurep 'xwidget-agent-repl-pages)
        (display-graphic-p)))
 
 (defun xwidget-tests--wait-for (predicate)
@@ -93,7 +93,8 @@ The xwidget lives in a scratch buffer, and is killed afterwards."
   (xwidget-tests--with-xwidget (xw _win)
     (should (xwidget-live-p xw))
     (kill-xwidget xw)
-    (should-not (xwidget-live-p xw))))
+    (should-not (xwidget-live-p xw))
+    (should-error (xwidget-webkit-process-id xw) :type 'wrong-type-argument)))
 
 ;;; xwidget-webkit-attach-hidden
 
@@ -249,5 +250,42 @@ Install a callback on XWIDGET that records each message body."
        xw "window.webkit.messageHandlers.agentRepl.postMessage('x'); 1")
       (xwidget-tests--wait-for (lambda () event))
       (should (equal event (list 'xwidget-event 'script-message xw "x"))))))
+
+;;; xwidget-webkit-process-id
+
+(ert-deftest xwidget-tests-process-id-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (should-error (xwidget-webkit-process-id nil) :type 'wrong-type-argument)
+  (should-error (xwidget-webkit-process-id (selected-window))
+                :type 'wrong-type-argument))
+
+(ert-deftest xwidget-tests-process-id-names-web-process ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (let ((pid (xwidget-tests--wait-for
+                (lambda () (xwidget-webkit-process-id xw)))))
+      (should (integerp pid))
+      (should (> pid 0))
+      (should (process-attributes pid))
+      (should (/= pid (emacs-pid))))))
+
+(ert-deftest xwidget-tests-process-ids-differ-per-xwidget ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (a win)
+    (xwidget-tests--with-xwidget (b _)
+      (xwidget-webkit-attach-hidden a win)
+      (xwidget-webkit-attach-hidden b win)
+      (xwidget-tests--load-and-wait a "<html><body>a</body></html>")
+      (xwidget-tests--load-and-wait b "<html><body>b</body></html>")
+      (should-not (equal (xwidget-webkit-process-id a)
+                         (xwidget-webkit-process-id b))))))
+
+(ert-deftest xwidget-tests-agent-repl-pages-feature ()
+  (skip-unless (featurep 'xwidget-internal))
+  (should (featurep 'xwidget-agent-repl-pages))
+  (should (fboundp 'xwidget-webkit-attach-hidden))
+  (should (fboundp 'xwidget-webkit-process-id)))
 
 ;;; xwidget-tests.el ends here

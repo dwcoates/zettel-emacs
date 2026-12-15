@@ -466,6 +466,15 @@ nsxwidget_follow_selected_window (struct frame *f)
 
 /* Xwidget webkit commands.  */
 
+/* The pid of the xwidget's WebContent process, or 0 before it has one.  */
+
+int
+nsxwidget_webkit_process_id (struct xwidget *xw)
+{
+  return [[(XwWebView *) xw->xwWidget valueForKey:@"_webProcessIdentifier"]
+           intValue];
+}
+
 bool
 nsxwidget_is_web_view (struct xwidget *xw)
 {

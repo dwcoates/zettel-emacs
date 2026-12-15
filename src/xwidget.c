@@ -3280,6 +3280,30 @@ argument procedure FUN.*/)
   return Qnil;
 }
 
+DEFUN ("xwidget-webkit-process-id",
+       Fxwidget_webkit_process_id, Sxwidget_webkit_process_id,
+       1, 1, 0,
+       doc: /* Return the pid of the web content process of webkit XWIDGET.
+Return nil when XWIDGET has no web content process yet.  Signal an
+error when the web engine does not expose the pid.  */)
+  (Lisp_Object xwidget)
+{
+  WEBKIT_FN_INIT ();
+  int pid;
+#ifdef USE_GTK
+# if WEBKIT_CHECK_VERSION (2, 40, 0)
+  pid = webkit_web_view_get_web_process_identifier
+    (WEBKIT_WEB_VIEW (xw->widget_osr));
+# else
+  error ("xwidget-webkit-process-id: this WebKitGTK does not expose "
+	 "the web process id");
+# endif
+#elif defined NS_IMPL_COCOA
+  pid = nsxwidget_webkit_process_id (xw);
+#endif
+  return pid > 0 ? make_fixnum (pid) : Qnil;
+}
+
 DEFUN ("xwidget-webkit-attach-hidden",
        Fxwidget_webkit_attach_hidden, Sxwidget_webkit_attach_hidden,
        2, 2, 0,
@@ -4024,6 +4048,7 @@ syms_of_xwidget (void)
   defsubr (&Sxwidgetp);
   defsubr (&Sxwidget_live_p);
   defsubr (&Sxwidget_webkit_attach_hidden);
+  defsubr (&Sxwidget_webkit_process_id);
   DEFSYM (Qxwidgetp, "xwidgetp");
   DEFSYM (Qxwidget_live_p, "xwidget-live-p");
   defsubr (&Sxwidget_view_p);
@@ -4117,6 +4142,10 @@ to take effect.  */);
 #endif
   DEFSYM (Qdownload_callback, "download-callback");
   DEFSYM (Qjavascript_callback, "javascript-callback");
+
+  /* `xwidget-webkit-attach-hidden', the `script-message' event and
+     `xwidget-webkit-process-id'.  */
+  Fprovide (intern_c_string ("xwidget-agent-repl-pages"), Qnil);
 }
 
 
