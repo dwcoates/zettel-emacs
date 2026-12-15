@@ -1,0 +1,6 @@
+# zettel-emacs's lifecycle (repoconfig.v1.LifecycleConfig, documented in the
+# /agent-repl-workspaces skill). A finished workspace's branch lands locally on
+# this repository's main branch (zettel-30.2) with no tests, no pull request
+# and no deploy hook.
+pre_deploy:
+  local_merge: {}
