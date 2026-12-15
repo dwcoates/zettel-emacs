@@ -3,4 +3,6 @@
 # this repository's main branch (zettel-30.2) with no tests, no pull request
 # and no deploy hook.
 pre_deploy:
-  local_merge: {}
+  local_merge:
+    tests:
+      untested: {}
