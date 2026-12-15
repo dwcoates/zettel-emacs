@@ -2159,6 +2159,10 @@ xwidget_hide_view (struct xwidget_view *xv)
 {
   xv->hidden = true;
 #ifdef HAVE_X_WINDOWS
+  /* A view attached by `xwidget-webkit-attach-hidden' has no X window
+     until it is first drawn.  */
+  if (xv->wdesc == None)
+    return;
   XUnmapWindow (xv->dpy, xv->wdesc);
   XFlush (xv->dpy);
 #else
@@ -2708,9 +2712,10 @@ webkit_script_dialog_cb (WebKitWebView *webview,
 /* Initializes and does initial placement of an xwidget view on screen.  */
 static struct xwidget_view *
 xwidget_init_view (struct xwidget *xww,
-                   struct glyph_string *s,
+                   struct window *win,
                    int x, int y)
 {
+  struct frame *f = XFRAME (win->frame);
 
 #ifdef USE_GTK
   if (!xg_gtk_initialized)
@@ -2724,11 +2729,11 @@ xwidget_init_view (struct xwidget *xww,
   internal_xwidget_view_list = Fcons (val, internal_xwidget_view_list);
   Vxwidget_view_list = Fcopy_sequence (internal_xwidget_view_list);
 
-  XSETWINDOW (xv->w, s->w);
+  XSETWINDOW (xv->w, win);
   XSETXWIDGET (xv->model, xww);
 
 #ifdef HAVE_X_WINDOWS
-  xv->dpy = FRAME_X_DISPLAY (s->f);
+  xv->dpy = FRAME_X_DISPLAY (f);
 
   xv->x = x;
   xv->y = y;
@@ -2739,17 +2744,17 @@ xwidget_init_view (struct xwidget *xww,
   xv->clip_bottom = xww->height;
 
   xv->wdesc = None;
-  xv->frame = s->f;
-  xv->cursor = FRAME_OUTPUT_DATA (s->f)->nontext_cursor;
+  xv->frame = f;
+  xv->cursor = FRAME_OUTPUT_DATA (f)->nontext_cursor;
   xv->just_resized = false;
   xv->last_crossing_window = NULL;
   xv->passive_grab = NULL;
 #elif defined HAVE_PGTK
-  xv->dpyinfo = FRAME_DISPLAY_INFO (s->f);
+  xv->dpyinfo = FRAME_DISPLAY_INFO (f);
   xv->widget = gtk_drawing_area_new ();
   gtk_widget_set_app_paintable (xv->widget, TRUE);
   gtk_widget_add_events (xv->widget, GDK_ALL_EVENTS_MASK);
-  gtk_container_add (GTK_CONTAINER (FRAME_GTK_WIDGET (s->f)),
+  gtk_container_add (GTK_CONTAINER (FRAME_GTK_WIDGET (f)),
 		     xv->widget);
 
   g_signal_connect (xv->widget, "draw",
@@ -2767,11 +2772,11 @@ xwidget_init_view (struct xwidget *xww,
   xv->clip_top = 0;
   xv->clip_bottom = xww->height;
 
-  xv->frame = s->f;
-  xv->cursor = cursor_for_hit (xww->hit_result, s->f);
+  xv->frame = f;
+  xv->cursor = cursor_for_hit (xww->hit_result, f);
   xv->just_resized = false;
 #elif defined NS_IMPL_COCOA
-  nsxwidget_init_view (xv, xww, s, x, y);
+  nsxwidget_init_view (xv, xww, f, x, y);
   nsxwidget_resize_view(xv, xww->width, xww->height);
 #endif
 
@@ -2800,7 +2805,7 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
      create a new view if we have found one that is usable.  */
 #ifdef USE_GTK
   if (!xv)
-    xv = xwidget_init_view (xww, s, x, y);
+    xv = xwidget_init_view (xww, s->w, x, y);
 
   xv->just_resized = false;
 #elif defined NS_IMPL_COCOA
@@ -2821,7 +2826,7 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
               return;
             }
         }
-      xv = xwidget_init_view (xww, s, x, y);
+      xv = xwidget_init_view (xww, s->w, x, y);
     }
 #endif
 
@@ -3235,6 +3240,68 @@ argument procedure FUN.*/)
 #elif defined NS_IMPL_COCOA
   nsxwidget_webkit_execute_script (xw, SSDATA (script), fun);
 #endif
+  return Qnil;
+}
+
+DEFUN ("xwidget-webkit-attach-hidden",
+       Fxwidget_webkit_attach_hidden, Sxwidget_webkit_attach_hidden,
+       2, 2, 0,
+       doc: /* Give the webkit XWIDGET a hidden view in WINDOW's frame.
+The web engine treats a view that is attached to a window as visible,
+even when it is hidden, so XWIDGET's page runs at full rate before it
+is ever displayed.  A later redisplay of XWIDGET in WINDOW reuses the
+view.  Do nothing when XWIDGET already has a view in WINDOW.
+
+Signal an error when XWIDGET is shown (not hidden) in another window.
+A hidden view of XWIDGET in another window is moved to WINDOW.  */)
+  (Lisp_Object xwidget, Lisp_Object window)
+{
+  WEBKIT_FN_INIT ();
+  CHECK_LIVE_WINDOW (window);
+  struct window *w = XWINDOW (window);
+  struct frame *f = XFRAME (w->frame);
+
+#if defined NS_IMPL_COCOA
+  if (!FRAME_NS_P (f))
+    error ("xwidget-webkit-attach-hidden: WINDOW is not on a NS frame");
+#elif defined HAVE_PGTK
+  if (!FRAME_PGTK_P (f))
+    error ("xwidget-webkit-attach-hidden: WINDOW is not on a PGTK frame");
+#else
+  if (!FRAME_X_P (f))
+    error ("xwidget-webkit-attach-hidden: WINDOW is not on an X frame");
+#endif
+
+  for (Lisp_Object tail = internal_xwidget_view_list; CONSP (tail);
+       tail = XCDR (tail))
+    {
+      struct xwidget_view *xv = XXWIDGET_VIEW (XCAR (tail));
+      if (EQ (xv->model, xwidget) && XWINDOW (xv->w) != w
+	  && !xwidget_hidden (xv))
+	error ("xwidget-webkit-attach-hidden: XWIDGET is shown in another window");
+    }
+
+  if (xwidget_view_lookup (xw, w))
+    return Qnil;
+
+#ifdef NS_IMPL_COCOA
+  /* A webkit2 xwidget has at most one view, so move it.  */
+  if (xw->xv)
+    {
+      Lisp_Object xvl;
+      XSETXWIDGET_VIEW (xvl, xw->xv);
+      Fdelete_xwidget_view (xvl);
+    }
+#endif
+
+  block_input ();
+  struct xwidget_view *xv = xwidget_init_view (xw, w, 0, 0);
+#ifdef USE_GTK
+  xwidget_hide_view (xv);
+#elif defined NS_IMPL_COCOA
+  nsxwidget_hide_view (xv);
+#endif
+  unblock_input ();
   return Qnil;
 }
 
@@ -3919,6 +3986,7 @@ syms_of_xwidget (void)
   defsubr (&Smake_xwidget);
   defsubr (&Sxwidgetp);
   defsubr (&Sxwidget_live_p);
+  defsubr (&Sxwidget_webkit_attach_hidden);
   DEFSYM (Qxwidgetp, "xwidgetp");
   DEFSYM (Qxwidget_live_p, "xwidget-live-p");
   defsubr (&Sxwidget_view_p);

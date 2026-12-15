@@ -66,7 +66,7 @@ Lisp_Object nsxwidget_get_size (struct xwidget *xw);
 
 void nsxwidget_init_view (struct xwidget_view *xv,
                           struct xwidget *xww,
-                          struct glyph_string *s,
+                          struct frame *f,
                           int x, int y);
 void nsxwidget_delete_view (struct xwidget_view *xv);
 

@@ -665,7 +665,7 @@ nsxwidget_get_size (struct xwidget *xw)
 void
 nsxwidget_init_view (struct xwidget_view *xv,
                      struct xwidget *xw,
-                     struct glyph_string *s,
+                     struct frame *f,
                      int x, int y)
 {
   /* 'x_draw_xwidget_glyph_string' will calculate correct position and
@@ -688,7 +688,7 @@ nsxwidget_init_view (struct xwidget_view *xv,
   nsxwidget_reclaim_keyboard (xw->xwWindow, @"init-view");
   [xv->xvWindow addSubview:xw->xwWindow];
 
-  xv->emacswindow = FRAME_NS_VIEW (s->f);
+  xv->emacswindow = FRAME_NS_VIEW (f);
   [xv->emacswindow addSubview:xv->xvWindow];
 }
 

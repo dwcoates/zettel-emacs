@@ -37,6 +37,7 @@ on an idle host.")
 (defun xwidget-tests--available-p ()
   "Non-nil when this Emacs can show a webkit xwidget."
   (and (featurep 'xwidget-internal)
+       (fboundp 'xwidget-webkit-attach-hidden)
        (display-graphic-p)))
 
 (defun xwidget-tests--wait-for (predicate)
@@ -93,5 +94,112 @@ The xwidget lives in a scratch buffer, and is killed afterwards."
     (should (xwidget-live-p xw))
     (kill-xwidget xw)
     (should-not (xwidget-live-p xw))))
+
+;;; xwidget-webkit-attach-hidden
+
+(ert-deftest xwidget-tests-attach-hidden-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (should-error (xwidget-webkit-attach-hidden nil win)
+                  :type 'wrong-type-argument)
+    (should-error (xwidget-webkit-attach-hidden xw nil)
+                  :type 'wrong-type-argument)
+    (let ((dead (split-window)))
+      (delete-window dead)
+      (should-error (xwidget-webkit-attach-hidden xw dead)
+                    :type 'wrong-type-argument))
+    (let ((killed (with-current-buffer (window-buffer win)
+                    (make-xwidget 'webkit nil 10 10 nil (current-buffer)))))
+      (kill-xwidget killed)
+      (should-error (xwidget-webkit-attach-hidden killed win)
+                    :type 'wrong-type-argument))
+    (should-not (xwidget-view-lookup xw win))))
+
+(ert-deftest xwidget-tests-attach-hidden-creates-hidden-view ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (should-not (xwidget-view-lookup xw win))
+    (xwidget-webkit-attach-hidden xw win)
+    (let ((view (xwidget-view-lookup xw win)))
+      (should (xwidget-view-p view))
+      (should (eq (xwidget-view-model view) xw))
+      (should (eq (xwidget-view-window view) win))
+      ;; Attaching again reuses the view.
+      (xwidget-webkit-attach-hidden xw win)
+      (should (eq view (xwidget-view-lookup xw win)))
+      ;; Redisplay with the xwidget absent keeps the view.
+      (redisplay t)
+      (should (eq view (xwidget-view-lookup xw win))))))
+
+(ert-deftest xwidget-tests-attach-hidden-shown-elsewhere-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (save-window-excursion
+      (delete-other-windows)
+      (let* ((other (split-window))
+             (buf (window-buffer win)))
+        (with-current-buffer (generate-new-buffer " *xwidget-tests-shown*")
+          (insert " ")
+          (put-text-property 1 2 'display (list 'xwidget :xwidget xw))
+          (set-window-buffer other (current-buffer))
+          (redisplay t)
+          (should-error (xwidget-webkit-attach-hidden xw win)
+                        :type 'error)
+          (should-not (xwidget-view-lookup xw win))
+          ;; Once hidden in the other window, the view moves.
+          (erase-buffer)
+          (redisplay t)
+          (xwidget-webkit-attach-hidden xw win)
+          (should (xwidget-view-p (xwidget-view-lookup xw win)))
+          (set-window-buffer other buf)
+          (kill-buffer (current-buffer)))))))
+
+;;; Visibility of a hidden-attached page
+
+(defun xwidget-tests--wait-until-visible (xwidget)
+  "Wait until XWIDGET's page reports it is visible.
+WebKit learns that the raised frame is no longer occluded a moment after
+`raise-frame'."
+  (xwidget-tests--wait-for
+   (lambda ()
+     (equal (xwidget-tests--eval-js xwidget "document.visibilityState")
+            "visible"))))
+
+(defconst xwidget-tests--count-frames-script
+  "window.__frames = 0;
+   (function tick () { window.__frames++; requestAnimationFrame (tick); })();
+   1"
+  "Script counting the page's animation frames in `window.__frames'.")
+
+(defun xwidget-tests--frames-in-a-second (xwidget)
+  "Return how many animation frames XWIDGET's page ran in one second."
+  (xwidget-tests--eval-js xwidget xwidget-tests--count-frames-script)
+  (let ((deadline (+ (float-time) 1.0)))
+    (while (< (float-time) deadline)
+      (read-event nil nil 0.05)))
+  (xwidget-tests--eval-js xwidget "window.__frames"))
+
+(ert-deftest xwidget-tests-attached-page-is-visible ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (xwidget-tests--wait-until-visible xw)))
+
+(ert-deftest xwidget-tests-attached-page-runs-animation-frames ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (xwidget-tests--wait-until-visible xw)
+    (should (> (xwidget-tests--frames-in-a-second xw) 20))))
+
+(ert-deftest xwidget-tests-detached-page-is-hidden ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw _win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (should (equal (xwidget-tests--eval-js xw "document.visibilityState")
+                   "hidden"))
+    (should (< (xwidget-tests--frames-in-a-second xw) 5))))
 
 ;;; xwidget-tests.el ends here
