@@ -415,10 +415,13 @@ one char."
   (xwidget-log "stuff happened to xwidget %S" last-input-event)
   (let*
       ((xwidget-event-type (nth 1 last-input-event))
-       (xwidget (nth 2 last-input-event))
-       (xwidget-callback (xwidget-get xwidget 'callback)))
-    (when xwidget-callback
-      (funcall xwidget-callback xwidget xwidget-event-type))))
+       (xwidget (nth 2 last-input-event)))
+    (if (not (xwidget-live-p xwidget))
+        ;; The event was queued before the xwidget was killed.
+        (xwidget-log "dropped %s event for killed %S"
+                     xwidget-event-type xwidget)
+      (when-let ((xwidget-callback (xwidget-get xwidget 'callback)))
+        (funcall xwidget-callback xwidget xwidget-event-type)))))
 
 (defun xwidget-webkit--update-progress-timer-function (xwidget)
   "Force an update of the header line of XWIDGET's buffer."
