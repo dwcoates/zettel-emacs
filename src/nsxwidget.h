@@ -34,6 +34,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 bool nsxwidget_is_web_view (struct xwidget *xw);
 Lisp_Object nsxwidget_webkit_uri (struct xwidget *xw);
 Lisp_Object nsxwidget_webkit_title (struct xwidget *xw);
+int nsxwidget_webkit_process_id (struct xwidget *xw);
 void nsxwidget_webkit_goto_uri (struct xwidget *xw, const char *uri);
 void nsxwidget_webkit_goto_history (struct xwidget *xw, int rel_pos);
 double nsxwidget_webkit_estimated_load_progress(struct xwidget *xw);
@@ -66,7 +67,7 @@ Lisp_Object nsxwidget_get_size (struct xwidget *xw);
 
 void nsxwidget_init_view (struct xwidget_view *xv,
                           struct xwidget *xww,
-                          struct glyph_string *s,
+                          struct frame *f,
                           int x, int y);
 void nsxwidget_delete_view (struct xwidget_view *xv);
 

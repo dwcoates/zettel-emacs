@@ -1,0 +1,291 @@
+;;; xwidget-tests.el --- Tests for xwidget.c  -*- lexical-binding: t -*-
+
+;; Copyright (C) 2026 Free Software Foundation, Inc.
+
+;; This file is part of GNU Emacs.
+
+;; GNU Emacs is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; GNU Emacs is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Tests for the agent-repl page primitives: `xwidget-webkit-attach-hidden',
+;; the `script-message' event and `xwidget-webkit-process-id'.  They need a
+;; graphical frame, so they are skipped in batch mode.
+
+;;; Code:
+
+(require 'ert)
+(require 'xwidget)
+(require 'url-util)
+
+(defconst xwidget-tests--wait-limit 20
+  "Seconds `xwidget-tests--wait-for' waits for a page.
+Measured 2026-12-14: a page's first script round trip takes under 2 seconds
+on an idle host.")
+
+(defun xwidget-tests--available-p ()
+  "Non-nil when this Emacs can show a webkit xwidget."
+  (and (featurep 'xwidget-internal)
+       (featurep 'xwidget-agent-repl-pages)
+       (display-graphic-p)))
+
+(defun xwidget-tests--wait-for (predicate)
+  "Wait until PREDICATE returns non-nil and return its value.
+Fail the test after `xwidget-tests--wait-limit' seconds.
+Xwidget events are special events, which only `read-event' dispatches."
+  (let ((deadline (+ (float-time) xwidget-tests--wait-limit))
+        value)
+    (while (and (not (setq value (funcall predicate)))
+                (< (float-time) deadline))
+      (read-event nil nil 0.05))
+    (or value (ert-fail "Timed out waiting for the page"))))
+
+(defmacro xwidget-tests--with-xwidget (spec &rest body)
+  "Run BODY with (VAR WINDOW) in SPEC bound to a new xwidget and window.
+The xwidget lives in a scratch buffer, and is killed afterwards."
+  (declare (indent 1))
+  `(let* ((buf (generate-new-buffer " *xwidget-tests*"))
+          ;; WebKit reports a page hidden while its frame is occluded.
+          (_ (progn (raise-frame)
+                    (select-frame-set-input-focus (selected-frame))))
+          (,(car spec) (with-current-buffer buf
+                         (make-xwidget 'webkit nil 300 200 nil buf)))
+          (_ (xwidget-put ,(car spec) 'callback #'xwidget-webkit-callback))
+          (,(cadr spec) (selected-window)))
+     (unwind-protect (progn ,@body)
+       (when (xwidget-live-p ,(car spec)) (kill-xwidget ,(car spec)))
+       (kill-buffer buf))))
+
+(defun xwidget-tests--eval-js (xwidget script)
+  "Return the result of evaluating SCRIPT in XWIDGET's page."
+  (let (result done)
+    (xwidget-webkit-execute-script xwidget script
+                                   (lambda (r) (setq result r done t)))
+    (xwidget-tests--wait-for (lambda () done))
+    result))
+
+(defun xwidget-tests--load-and-wait (xwidget html)
+  "Load HTML into XWIDGET and wait until the page runs its scripts."
+  ;; `xwidget-webkit-load-html' exists only in GTK builds.
+  (xwidget-webkit-goto-uri
+   xwidget (concat "data:text/html;charset=utf-8,"
+                   (url-hexify-string html)))
+  (xwidget-tests--wait-for
+   (lambda ()
+     (equal (xwidget-tests--eval-js xwidget "document.readyState")
+            "complete"))))
+
+;;; kill-xwidget
+
+(ert-deftest xwidget-tests-kill-xwidget-is-not-live ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw _win)
+    (should (xwidget-live-p xw))
+    (kill-xwidget xw)
+    (should-not (xwidget-live-p xw))
+    (should-error (xwidget-webkit-process-id xw) :type 'wrong-type-argument)))
+
+;;; xwidget-webkit-attach-hidden
+
+(ert-deftest xwidget-tests-attach-hidden-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (should-error (xwidget-webkit-attach-hidden nil win)
+                  :type 'wrong-type-argument)
+    (should-error (xwidget-webkit-attach-hidden xw nil)
+                  :type 'wrong-type-argument)
+    (let ((dead (split-window)))
+      (delete-window dead)
+      (should-error (xwidget-webkit-attach-hidden xw dead)
+                    :type 'wrong-type-argument))
+    (let ((killed (with-current-buffer (window-buffer win)
+                    (make-xwidget 'webkit nil 10 10 nil (current-buffer)))))
+      (kill-xwidget killed)
+      (should-error (xwidget-webkit-attach-hidden killed win)
+                    :type 'wrong-type-argument))
+    (should-not (xwidget-view-lookup xw win))))
+
+(ert-deftest xwidget-tests-attach-hidden-creates-hidden-view ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (should-not (xwidget-view-lookup xw win))
+    (xwidget-webkit-attach-hidden xw win)
+    (let ((view (xwidget-view-lookup xw win)))
+      (should (xwidget-view-p view))
+      (should (eq (xwidget-view-model view) xw))
+      (should (eq (xwidget-view-window view) win))
+      ;; Attaching again reuses the view.
+      (xwidget-webkit-attach-hidden xw win)
+      (should (eq view (xwidget-view-lookup xw win)))
+      ;; Redisplay with the xwidget absent keeps the view.
+      (redisplay t)
+      (should (eq view (xwidget-view-lookup xw win))))))
+
+(ert-deftest xwidget-tests-attach-hidden-shown-elsewhere-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (save-window-excursion
+      (delete-other-windows)
+      (let* ((other (split-window))
+             (buf (window-buffer win)))
+        (with-current-buffer (generate-new-buffer " *xwidget-tests-shown*")
+          (insert " ")
+          (put-text-property 1 2 'display (list 'xwidget :xwidget xw))
+          (set-window-buffer other (current-buffer))
+          (redisplay t)
+          (should-error (xwidget-webkit-attach-hidden xw win)
+                        :type 'error)
+          (should-not (xwidget-view-lookup xw win))
+          ;; Once hidden in the other window, the view moves.
+          (erase-buffer)
+          (redisplay t)
+          (xwidget-webkit-attach-hidden xw win)
+          (should (xwidget-view-p (xwidget-view-lookup xw win)))
+          (set-window-buffer other buf)
+          (kill-buffer (current-buffer)))))))
+
+;;; Visibility of a hidden-attached page
+
+(defun xwidget-tests--wait-until-visible (xwidget)
+  "Wait until XWIDGET's page reports it is visible.
+WebKit learns that the raised frame is no longer occluded a moment after
+`raise-frame'."
+  (xwidget-tests--wait-for
+   (lambda ()
+     (equal (xwidget-tests--eval-js xwidget "document.visibilityState")
+            "visible"))))
+
+(defconst xwidget-tests--count-frames-script
+  "window.__frames = 0;
+   (function tick () { window.__frames++; requestAnimationFrame (tick); })();
+   1"
+  "Script counting the page's animation frames in `window.__frames'.")
+
+(defun xwidget-tests--frames-in-a-second (xwidget)
+  "Return how many animation frames XWIDGET's page ran in one second."
+  (xwidget-tests--eval-js xwidget xwidget-tests--count-frames-script)
+  (let ((deadline (+ (float-time) 1.0)))
+    (while (< (float-time) deadline)
+      (read-event nil nil 0.05)))
+  (xwidget-tests--eval-js xwidget "window.__frames"))
+
+(ert-deftest xwidget-tests-attached-page-is-visible ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (xwidget-tests--wait-until-visible xw)))
+
+(ert-deftest xwidget-tests-attached-page-runs-animation-frames ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (xwidget-tests--wait-until-visible xw)
+    (should (> (xwidget-tests--frames-in-a-second xw) 20))))
+
+(ert-deftest xwidget-tests-detached-page-is-hidden ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw _win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (should (equal (xwidget-tests--eval-js xw "document.visibilityState")
+                   "hidden"))
+    (should (< (xwidget-tests--frames-in-a-second xw) 5))))
+
+;;; The agentRepl script message channel
+
+(defun xwidget-tests--collect-messages (xwidget)
+  "Return a function giving the script messages XWIDGET has received.
+Install a callback on XWIDGET that records each message body."
+  (let (messages)
+    (xwidget-put xwidget 'callback
+                 (lambda (xw type)
+                   (if (eq type 'script-message)
+                       (setq messages
+                             (append messages (list (nth 3 last-input-event))))
+                     (xwidget-webkit-callback xw type))))
+    (lambda () messages)))
+
+(ert-deftest xwidget-tests-script-message-delivered ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (let ((messages (xwidget-tests--collect-messages xw)))
+      (xwidget-tests--load-and-wait
+       xw "<html><body>page</body></html>")
+      (xwidget-tests--eval-js
+       xw "(function () {
+             var h = window.webkit.messageHandlers.agentRepl;
+             h.postMessage('hello é');
+             h.postMessage(42);
+             h.postMessage({a: [1, 'x']});
+             return 'sent';
+           })()")
+      (xwidget-tests--wait-for (lambda () (= 3 (length (funcall messages)))))
+      (should (equal (funcall messages)
+                     (list "hello é" "42" "{\"a\":[1,\"x\"]}"))))))
+
+(ert-deftest xwidget-tests-script-message-event-shape ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (let (event)
+      (xwidget-put xw 'callback
+                   (lambda (xw type)
+                     (if (eq type 'script-message)
+                         (setq event last-input-event)
+                       (xwidget-webkit-callback xw type))))
+      (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+      (xwidget-tests--eval-js
+       xw "window.webkit.messageHandlers.agentRepl.postMessage('x'); 1")
+      (xwidget-tests--wait-for (lambda () event))
+      (should (equal event (list 'xwidget-event 'script-message xw "x"))))))
+
+;;; xwidget-webkit-process-id
+
+(ert-deftest xwidget-tests-process-id-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (should-error (xwidget-webkit-process-id nil) :type 'wrong-type-argument)
+  (should-error (xwidget-webkit-process-id (selected-window))
+                :type 'wrong-type-argument))
+
+(ert-deftest xwidget-tests-process-id-names-web-process ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+    (let ((pid (xwidget-tests--wait-for
+                (lambda () (xwidget-webkit-process-id xw)))))
+      (should (integerp pid))
+      (should (> pid 0))
+      (should (process-attributes pid))
+      (should (/= pid (emacs-pid))))))
+
+(ert-deftest xwidget-tests-process-ids-differ-per-xwidget ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (a win)
+    (xwidget-tests--with-xwidget (b _)
+      (xwidget-webkit-attach-hidden a win)
+      (xwidget-webkit-attach-hidden b win)
+      (xwidget-tests--load-and-wait a "<html><body>a</body></html>")
+      (xwidget-tests--load-and-wait b "<html><body>b</body></html>")
+      (should-not (equal (xwidget-webkit-process-id a)
+                         (xwidget-webkit-process-id b))))))
+
+(ert-deftest xwidget-tests-agent-repl-pages-feature ()
+  (skip-unless (featurep 'xwidget-internal))
+  (should (featurep 'xwidget-agent-repl-pages))
+  (should (fboundp 'xwidget-webkit-attach-hidden))
+  (should (fboundp 'xwidget-webkit-process-id)))
+
+;;; xwidget-tests.el ends here
