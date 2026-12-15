@@ -92,6 +92,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
         @" AppleWebKit/603.3.8 (KHTML, like Gecko)"
         @" Version/11.0.1 Safari/603.3.8";
       [scriptor addScriptMessageHandler:self name:@"keyDown"];
+      [scriptor addScriptMessageHandler:self name:@"agentRepl"];
       WKUserScript *userScript = [[[WKUserScript alloc]
                                     initWithSource:xwScript
                                      injectionTime:
@@ -376,6 +377,38 @@ static NSString *xwScript;
 - (void) userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message
 {
+  if ([message.name isEqualToString:@"agentRepl"])
+    {
+      /* A page's window.webkit.messageHandlers.agentRepl.postMessage
+         arrives as a `script-message' xwidget event.  A string body is
+         delivered as is, any other body as its JSON text.  */
+      id body = message.body;
+      NSString *text;
+      if ([body isKindOfClass:[NSString class]])
+        text = body;
+      else if ([body isKindOfClass:[NSNull class]])
+        text = @"null";
+      else
+        {
+          NSError *error = nil;
+          NSData *json = [NSJSONSerialization
+                           dataWithJSONObject:body
+                                      options:NSJSONWritingFragmentsAllowed
+                                        error:&error];
+          if (json == nil)
+            {
+              NSLog (@"xwidget: script message body is not JSON: %@", error);
+              return;
+            }
+          text = [[[NSString alloc] initWithData:json
+                                        encoding:NSUTF8StringEncoding]
+                   autorelease];
+        }
+      if (EQ (Fbuffer_live_p (self.xw->buffer), Qt))
+        store_xwidget_event_string (self.xw, "script-message",
+                                    [text UTF8String]);
+      return;
+    }
   if ([message.body isEqualToString:@"C-g"])
     {
       /* Just give up focus, no relay "C-g" to emacs, another "C-g"
@@ -619,6 +652,7 @@ nsxwidget_kill (struct xwidget *xw)
         ((XwWebView *) xw->xwWidget).configuration.userContentController;
       [scriptor removeAllUserScripts];
       [scriptor removeScriptMessageHandlerForName:@"keyDown"];
+      [scriptor removeScriptMessageHandlerForName:@"agentRepl"];
 
       if (xw->xv)
         xw->xv->model = Qnil; /* Make sure related view stale.  */

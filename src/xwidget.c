@@ -68,6 +68,10 @@ static Lisp_Object dummy_tooltip_string;
 static gboolean offscreen_damage_event (GtkWidget *, GdkEvent *, gpointer);
 static void synthesize_focus_in_event (GtkWidget *);
 static GdkDevice *find_suitable_keyboard (struct frame *);
+#if WEBKIT_CHECK_VERSION (2, 22, 0)
+static void webkit_script_message_cb (WebKitUserContentManager *,
+				      WebKitJavascriptResult *, gpointer);
+#endif
 static gboolean webkit_script_dialog_cb (WebKitWebView *, WebKitScriptDialog *,
 					 gpointer);
 static void record_osr_embedder (struct xwidget_view *);
@@ -450,6 +454,15 @@ fails.  */)
 			    "script-dialog",
 			    G_CALLBACK (webkit_script_dialog_cb),
 			    NULL);
+#if WEBKIT_CHECK_VERSION (2, 22, 0)
+	  WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager
+	    (WEBKIT_WEB_VIEW (xw->widget_osr));
+	  g_signal_connect (G_OBJECT (ucm),
+			    "script-message-received::agentRepl",
+			    G_CALLBACK (webkit_script_message_cb), xw);
+	  webkit_user_content_manager_register_script_message_handler
+	    (ucm, "agentRepl");
+#endif
 	  g_signal_connect (G_OBJECT (xw->widget_osr),
 			    "run-file-chooser",
 			    G_CALLBACK (run_file_chooser_cb),
@@ -2708,6 +2721,30 @@ webkit_script_dialog_cb (WebKitWebView *webview,
 }
 #endif /* USE_GTK */
 
+
+#ifdef USE_GTK
+#if WEBKIT_CHECK_VERSION (2, 22, 0)
+/* A page's window.webkit.messageHandlers.agentRepl.postMessage reaches
+   Emacs as a `script-message' xwidget event.  A string body is
+   delivered as is, any other body as its JSON text.  */
+static void
+webkit_script_message_cb (WebKitUserContentManager *manager,
+			  WebKitJavascriptResult *result,
+			  gpointer data)
+{
+  struct xwidget *xw = data;
+  JSCValue *value = webkit_javascript_result_get_js_value (result);
+  char *text = (jsc_value_is_string (value)
+		? jsc_value_to_string (value)
+		: jsc_value_to_json (value, 0));
+
+  if (text == NULL)
+    text = g_strdup ("null");
+  store_xwidget_event_string (xw, "script-message", text);
+  g_free (text);
+}
+#endif
+#endif /* USE_GTK */
 
 /* Initializes and does initial placement of an xwidget view on screen.  */
 static struct xwidget_view *

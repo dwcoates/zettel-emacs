@@ -202,4 +202,52 @@ WebKit learns that the raised frame is no longer occluded a moment after
                    "hidden"))
     (should (< (xwidget-tests--frames-in-a-second xw) 5))))
 
+;;; The agentRepl script message channel
+
+(defun xwidget-tests--collect-messages (xwidget)
+  "Return a function giving the script messages XWIDGET has received.
+Install a callback on XWIDGET that records each message body."
+  (let (messages)
+    (xwidget-put xwidget 'callback
+                 (lambda (xw type)
+                   (if (eq type 'script-message)
+                       (setq messages
+                             (append messages (list (nth 3 last-input-event))))
+                     (xwidget-webkit-callback xw type))))
+    (lambda () messages)))
+
+(ert-deftest xwidget-tests-script-message-delivered ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-webkit-attach-hidden xw win)
+    (let ((messages (xwidget-tests--collect-messages xw)))
+      (xwidget-tests--load-and-wait
+       xw "<html><body>page</body></html>")
+      (xwidget-tests--eval-js
+       xw "(function () {
+             var h = window.webkit.messageHandlers.agentRepl;
+             h.postMessage('hello é');
+             h.postMessage(42);
+             h.postMessage({a: [1, 'x']});
+             return 'sent';
+           })()")
+      (xwidget-tests--wait-for (lambda () (= 3 (length (funcall messages)))))
+      (should (equal (funcall messages)
+                     (list "hello é" "42" "{\"a\":[1,\"x\"]}"))))))
+
+(ert-deftest xwidget-tests-script-message-event-shape ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (let (event)
+      (xwidget-put xw 'callback
+                   (lambda (xw type)
+                     (if (eq type 'script-message)
+                         (setq event last-input-event)
+                       (xwidget-webkit-callback xw type))))
+      (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
+      (xwidget-tests--eval-js
+       xw "window.webkit.messageHandlers.agentRepl.postMessage('x'); 1")
+      (xwidget-tests--wait-for (lambda () event))
+      (should (equal event (list 'xwidget-event 'script-message xw "x"))))))
+
 ;;; xwidget-tests.el ends here

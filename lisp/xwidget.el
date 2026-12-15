@@ -490,6 +490,10 @@ XWIDGET instance, XWIDGET-EVENT-TYPE depends on the originating xwidget."
            (let ((proc (nth 3 last-input-event))
                  (arg  (nth 4 last-input-event)))
              (funcall proc arg)))
+          ;; A page's `window.webkit.messageHandlers.agentRepl.postMessage'.
+          ;; The body is (nth 3 last-input-event); the xwidget's own
+          ;; callback property handles it.
+          ((eq xwidget-event-type 'script-message) nil)
           (t (xwidget-log "unhandled event:%s" xwidget-event-type)))))
 
 (defvar bookmark-make-record-function)
