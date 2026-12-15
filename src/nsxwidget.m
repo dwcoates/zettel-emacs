@@ -610,6 +610,9 @@ void
 nsxwidget_webkit_execute_script (struct xwidget *xw, const char *script,
                                  Lisp_Object fun)
 {
+  if (NILP (xw->buffer))
+    error ("nsxwidget_webkit_execute_script: xwidget is killed");
+
   XwWebView *xwWebView = (XwWebView *) xw->xwWidget;
   if ([xwWebView.urlScriptBlocked[xwWebView.URL] boolValue])
     {
@@ -686,12 +689,16 @@ nsxwidget_kill (struct xwidget *xw)
       [xw->xwWindow removeFromSuperviewWithoutNeedingDisplay];
       [xw->xwWindow release];
       xw->xwWidget = nil;
+      xw->xwWindow = nil;
     }
 }
 
 void
 nsxwidget_resize (struct xwidget *xw)
 {
+  if (NILP (xw->buffer))
+    error ("nsxwidget_resize: xwidget is killed");
+
   if (xw->xwWidget)
     {
       [xw->xwWindow setFrameSize:NSMakeSize(xw->width, xw->height)];
@@ -718,6 +725,9 @@ nsxwidget_init_view (struct xwidget_view *xv,
                      struct frame *f,
                      int x, int y)
 {
+  if (NILP (xw->buffer))
+    error ("nsxwidget_init_view: xwidget is killed");
+
   /* 'x_draw_xwidget_glyph_string' will calculate correct position and
      size of clip to draw in emacs buffer window.  Thus, just begin at
      origin with no crop.  */
@@ -789,6 +799,8 @@ void
 nsxwidget_move_widget_in_view (struct xwidget_view *xv, int x, int y)
 {
   struct xwidget *xww = xv->xvWindow.xw;
+  if (NILP (xww->buffer))
+    error ("nsxwidget_move_widget_in_view: xwidget is killed");
   [xww->xwWindow setFrameOrigin:NSMakePoint (x, y)];
 }
 

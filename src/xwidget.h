@@ -97,6 +97,10 @@ struct xwidget
 
   /* Kill silently if Emacs is exited.  */
   bool_bf kill_without_query : 1;
+
+  /* True once redisplay has reported this xwidget as displayed after
+     being killed.  */
+  bool_bf killed_display_reported : 1;
 } GCALIGNED_STRUCT;
 
 struct xwidget_view
