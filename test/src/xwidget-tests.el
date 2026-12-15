@@ -96,6 +96,58 @@ The xwidget lives in a scratch buffer, and is killed afterwards."
     (should-not (xwidget-live-p xw))
     (should-error (xwidget-webkit-process-id xw) :type 'wrong-type-argument)))
 
+;;; Killed xwidgets are never drawn
+
+(defun xwidget-tests--killed-message-count ()
+  "Return how many killed-xwidget messages *Messages* holds."
+  (with-current-buffer "*Messages*"
+    (save-excursion
+      (goto-char (point-min))
+      (let ((n 0))
+        (while (search-forward
+                "xwidget: a killed xwidget is displayed in buffer" nil t)
+          (setq n (1+ n)))
+        n))))
+
+(ert-deftest xwidget-tests-killed-xwidget-display-spec-draws-nothing ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (let ((buf (generate-new-buffer "xwidget-tests-killed-display"))
+          (before (xwidget-tests--killed-message-count)))
+      (kill-xwidget xw)
+      (unwind-protect
+          (progn
+            (with-current-buffer buf
+              (insert "a" (propertize " " 'display (list 'xwidget :xwidget xw))
+                      "b"))
+            (set-window-buffer win buf)
+            (redisplay t)
+            (redisplay t)
+            ;; Nothing was drawn, and the killed xwidget took no room.
+            (should-not (xwidget-view-lookup xw win))
+            (should (< (car (window-text-pixel-size win 1 2)) 20))
+            ;; Logged once for the xwidget, naming the buffer.
+            (should (= (1+ before) (xwidget-tests--killed-message-count)))
+            (with-current-buffer "*Messages*"
+              (save-excursion
+                (goto-char (point-min))
+                (should (search-forward
+                         (format "xwidget: a killed xwidget is displayed in buffer %s"
+                                 (buffer-name buf))
+                         nil t)))))
+        (kill-buffer buf)))))
+
+(ert-deftest xwidget-tests-killed-xwidget-calls-signal ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (kill-xwidget xw)
+    (should-error (xwidget-resize xw 10 10) :type 'wrong-type-argument)
+    (should-error (xwidget-webkit-execute-script xw "1")
+                  :type 'wrong-type-argument)
+    (should-error (xwidget-webkit-attach-hidden xw win)
+                  :type 'wrong-type-argument)
+    (should-not (xwidget-view-lookup xw win))))
+
 ;;; xwidget-webkit-attach-hidden
 
 (ert-deftest xwidget-tests-attach-hidden-errors ()

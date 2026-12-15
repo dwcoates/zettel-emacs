@@ -321,6 +321,7 @@ fails.  */)
   xw->height = XFIXNAT (height);
   xw->width = XFIXNAT (width);
   xw->kill_without_query = false;
+  xw->killed_display_reported = false;
   XSETXWIDGET (val, xw);
   internal_xwidget_list = Fcons (val, internal_xwidget_list);
   Vxwidget_list = Fcopy_sequence (internal_xwidget_list);
@@ -2765,6 +2766,9 @@ xwidget_init_view (struct xwidget *xww,
                    struct window *win,
                    int x, int y)
 {
+  if (NILP (xww->buffer))
+    error ("xwidget_init_view: xwidget is killed");
+
   struct frame *f = XFRAME (win->frame);
 
 #ifdef USE_GTK
@@ -2840,6 +2844,23 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
      xwidget on screen.  Moving and clipping is done here.  Also view
      initialization.  */
   struct xwidget *xww = s->xwidget;
+
+  /* A killed xwidget has no native widget left, so it must never get
+     a view.  Report it once per xwidget.  This cannot be done while the
+     glyph is produced, because 'message' would disturb the display
+     iterator.  */
+  if (NILP (xww->buffer))
+    {
+      if (!xww->killed_display_reported)
+	{
+	  xww->killed_display_reported = true;
+	  Lisp_Object name = BVAR (XBUFFER (s->w->contents), name);
+	  message ("xwidget: a killed xwidget is displayed in buffer %s",
+		   SSDATA (name));
+	}
+      return;
+    }
+
   struct xwidget_view *xv = xwidget_view_lookup (xww, s->w);
   int text_area_x, text_area_y, text_area_width, text_area_height;
   int clip_right;

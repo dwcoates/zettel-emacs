@@ -31717,10 +31717,14 @@ produce_xwidget_glyph (struct it *it)
   prepare_face_for_display (it->f, face);
 
   xw = it->xwidget;
-  it->ascent = it->phys_ascent = glyph_ascent = xw->height/2;
-  it->descent = xw->height/2;
+  /* A killed xwidget draws nothing, so it takes no room.  */
+  bool killed = NILP (xw->buffer);
+  int xw_height = killed ? 0 : xw->height;
+  int xw_width = killed ? 0 : xw->width;
+  it->ascent = it->phys_ascent = glyph_ascent = xw_height/2;
+  it->descent = xw_height/2;
   it->phys_descent = it->descent;
-  it->pixel_width = xw->width;
+  it->pixel_width = xw_width;
   /* It's quite possible for images to have an ascent greater than
      their height, so don't get confused in that case.  */
   if (it->descent < 0)
