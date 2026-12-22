@@ -148,6 +148,139 @@ The xwidget lives in a scratch buffer, and is killed afterwards."
                   :type 'wrong-type-argument)
     (should-not (xwidget-view-lookup xw win))))
 
+;;; Xwidgets that fill their window
+
+(defun xwidget-tests--text-area-size (window)
+  "Return the pixel size of WINDOW's text area, as (WIDTH HEIGHT)."
+  (let ((edges (window-inside-pixel-edges window)))
+    (list (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges)))))
+
+(defmacro xwidget-tests--with-filling-shown (spec &rest body)
+  "Run BODY with (VAR WINDOW) in SPEC bound to a filling xwidget and its window.
+The xwidget is made 300x200 and shown in a new window beside the selected
+one, whose buffer holds nothing else."
+  (declare (indent 1))
+  (let ((buf (make-symbol "buf")))
+    `(xwidget-tests--with-xwidget (,(car spec) _win)
+       (xwidget-set-fills-window ,(car spec))
+       (save-window-excursion
+         (delete-other-windows)
+         (let ((,buf (generate-new-buffer "xwidget-tests-filling"))
+               (,(cadr spec) (split-window nil nil 'right)))
+           (unwind-protect
+               (progn
+                 (with-current-buffer ,buf
+                   (setq mode-line-format nil)
+                   (insert (propertize " " 'display
+                                       (list 'xwidget :xwidget ,(car spec)))))
+                 (set-window-buffer ,(cadr spec) ,buf)
+                 (redisplay t)
+                 ,@body)
+             (kill-buffer ,buf)))))))
+
+(ert-deftest xwidget-tests-filling-xwidget-is-drawn-at-its-windows-size ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-filling-shown (xw win)
+    (should (equal (xwidget-size-request xw)
+                   (xwidget-tests--text-area-size win)))))
+
+(ert-deftest xwidget-tests-filling-xwidget-follows-its-windows-size ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-filling-shown (xw win)
+    (let ((before (xwidget-size-request xw)))
+      (window-resize win -7 t t)
+      (redisplay t)
+      (should-not (equal before (xwidget-size-request xw)))
+      (should (equal (xwidget-size-request xw)
+                     (xwidget-tests--text-area-size win)))
+      ;; A shorter window, too.
+      (set-window-buffer (split-window win -5 'below)
+                         (get-buffer "*Messages*"))
+      (redisplay t)
+      (should (equal (xwidget-size-request xw)
+                     (xwidget-tests--text-area-size win))))))
+
+(ert-deftest xwidget-tests-filling-xwidget-is-placed-on-its-window ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-filling-shown (xw win)
+    (let ((info (xwidget-view-info (xwidget-view-lookup xw win)))
+          (edges (window-inside-pixel-edges win))
+          (size (xwidget-tests--text-area-size win)))
+      ;; [X Y CLIP-RIGHT CLIP-BOTTOM CLIP-TOP CLIP-LEFT]
+      (should (equal (append info nil)
+                     (list (nth 0 edges) (nth 1 edges)
+                           (nth 0 size) (nth 1 size) 0 0))))))
+
+(ert-deftest xwidget-tests-filling-xwidget-takes-each-windows-size ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-filling-shown (xw win)
+    ;; Shown in another window of another size, with no resize asked for.
+    (let ((buf (window-buffer win))
+          (other (split-window win -9 'below)))
+      (set-window-buffer win (get-buffer "*Messages*"))
+      (redisplay t)
+      (set-window-buffer other buf)
+      (redisplay t)
+      (should (equal (xwidget-size-request xw)
+                     (xwidget-tests--text-area-size other))))))
+
+(ert-deftest xwidget-tests-filling-xwidget-ignores-a-refused-window ()
+  "A second window showing the xwidget is refused it, and does not size it."
+  (skip-unless (and (xwidget-tests--available-p) (eq window-system 'ns)))
+  (xwidget-tests--with-filling-shown (xw win)
+    (let ((other (split-window win -5 'below)))
+      (redisplay t)
+      (should (eq (window-buffer other) (window-buffer win)))
+      (should-not (xwidget-view-lookup xw other))
+      ;; The refusal's message resizes the echo area during redisplay, and
+      ;; Emacs draws the window at its settled size once it is idle.
+      (xwidget-tests--wait-for
+       (lambda ()
+         (equal (xwidget-size-request xw)
+                (xwidget-tests--text-area-size win)))))))
+
+(ert-deftest xwidget-tests-filling-xwidget-refuses-a-size ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-filling-shown (xw win)
+    (should-error (xwidget-resize xw 50 60) :type 'error)
+    (should (equal (xwidget-size-request xw)
+                   (xwidget-tests--text-area-size win)))))
+
+(ert-deftest xwidget-tests-filling-xwidget-attaches-at-the-windows-size ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (xwidget-set-fills-window xw)
+    (xwidget-webkit-attach-hidden xw win)
+    (should (equal (xwidget-size-request xw)
+                   (xwidget-tests--text-area-size win)))))
+
+(ert-deftest xwidget-tests-lay-out-in-window ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    ;; Only a filling xwidget is laid out by its window.
+    (should-not (xwidget-fills-window-p xw))
+    (should-error (xwidget-lay-out-in-window xw win) :type 'error)
+    (should (equal (xwidget-size-request xw) '(300 200)))
+    (xwidget-set-fills-window xw)
+    (should (xwidget-fills-window-p xw))
+    (should (xwidget-lay-out-in-window xw win))
+    (should (equal (xwidget-size-request xw)
+                   (xwidget-tests--text-area-size win)))
+    (should-not (xwidget-lay-out-in-window xw win))))
+
+(ert-deftest xwidget-tests-filling-errors ()
+  (skip-unless (xwidget-tests--available-p))
+  (xwidget-tests--with-xwidget (xw win)
+    (kill-xwidget xw)
+    (should-error (xwidget-set-fills-window xw) :type 'wrong-type-argument)
+    (should-error (xwidget-fills-window-p xw) :type 'wrong-type-argument)
+    (should-error (xwidget-lay-out-in-window xw win)
+                  :type 'wrong-type-argument)))
+
+(ert-deftest xwidget-tests-fills-window-feature ()
+  (skip-unless (featurep 'xwidget-internal))
+  (should (featurep 'xwidget-fills-window)))
+
 ;;; xwidget-webkit-attach-hidden
 
 (ert-deftest xwidget-tests-attach-hidden-errors ()

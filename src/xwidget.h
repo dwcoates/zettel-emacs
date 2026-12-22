@@ -101,6 +101,15 @@ struct xwidget
   /* True once redisplay has reported this xwidget as displayed after
      being killed.  */
   bool_bf killed_display_reported : 1;
+
+  /* True when the xwidget is always the size of the text area of the
+     window that shows it.  Redisplay sets its size and place, and
+     nothing else can.  */
+  bool_bf fills_window : 1;
+
+  /* True once redisplay has reported a filling xwidget left at another
+     size than its window's.  */
+  bool_bf fill_mismatch_reported : 1;
 } GCALIGNED_STRUCT;
 
 struct xwidget_view
@@ -192,6 +201,7 @@ void xwidget_view_delete_all_in_window (struct window *);
 void x_draw_xwidget_glyph_string (struct glyph_string *);
 struct xwidget *lookup_xwidget (Lisp_Object spec);
 void xwidget_end_redisplay (struct window *, struct glyph_matrix *);
+void xwidget_fill_size (struct window *, int *, int *);
 void kill_buffer_xwidgets (Lisp_Object);
 /* Defined in 'xwidget.c'.  */
 void store_xwidget_event_string (struct xwidget *xw,

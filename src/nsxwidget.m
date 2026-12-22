@@ -740,6 +740,10 @@ nsxwidget_init_view (struct xwidget_view *xv,
 
   xv->xvWindow = [[XvWindow alloc]
                    initWithFrame:NSMakeRect (x, y, xw->width, xw->height)];
+  /* Since the macOS 14 SDK a view draws its subviews outside its own
+     bounds unless told not to, so a page larger than its clip covered
+     the windows beside it.  */
+  xv->xvWindow.clipsToBounds = YES;
   xv->xvWindow.xw = xw;
   xv->xvWindow.xv = xv;
 

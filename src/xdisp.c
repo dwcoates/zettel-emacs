@@ -31721,8 +31721,13 @@ produce_xwidget_glyph (struct it *it)
   bool killed = NILP (xw->buffer);
   int xw_height = killed ? 0 : xw->height;
   int xw_width = killed ? 0 : xw->width;
+  /* A filling xwidget is the size of the window it is laid out in,
+     whatever size it has now.  */
+  if (!killed && xw->fills_window)
+    xwidget_fill_size (it->w, &xw_width, &xw_height);
   it->ascent = it->phys_ascent = glyph_ascent = xw_height/2;
-  it->descent = xw_height/2;
+  it->descent = (!killed && xw->fills_window
+		 ? xw_height - xw_height/2 : xw_height/2);
   it->phys_descent = it->descent;
   it->pixel_width = xw_width;
   /* It's quite possible for images to have an ascent greater than

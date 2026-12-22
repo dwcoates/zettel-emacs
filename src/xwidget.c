@@ -322,6 +322,8 @@ fails.  */)
   xw->width = XFIXNAT (width);
   xw->kill_without_query = false;
   xw->killed_display_reported = false;
+  xw->fills_window = false;
+  xw->fill_mismatch_reported = false;
   XSETXWIDGET (val, xw);
   internal_xwidget_list = Fcons (val, internal_xwidget_list);
   Vxwidget_list = Fcopy_sequence (internal_xwidget_list);
@@ -2837,6 +2839,50 @@ xwidget_init_view (struct xwidget *xww,
   return xv;
 }
 
+/* Give XW's native widget the size XW records.  Input is blocked.  */
+static void
+xwidget_resize_native (struct xwidget *xw)
+{
+#ifdef USE_GTK
+  /* If there is an offscreen widget resize it first.  */
+  if (xw->widget_osr)
+    {
+      gtk_window_resize (GTK_WINDOW (xw->widgetwindow_osr), xw->width,
+                         xw->height);
+      gtk_widget_set_size_request (GTK_WIDGET (xw->widget_osr), xw->width,
+                                   xw->height);
+
+      gtk_widget_queue_allocate (GTK_WIDGET (xw->widget_osr));
+    }
+#elif defined NS_IMPL_COCOA
+  nsxwidget_resize (xw);
+#endif
+}
+
+/* Store in *WIDTH and *HEIGHT the size a filling xwidget has in W: the
+   size of W's text area.  */
+void
+xwidget_fill_size (struct window *w, int *width, int *height)
+{
+  *width = max (0, window_box_width (w, TEXT_AREA));
+  *height = max (0, window_box_height (w));
+}
+
+/* Give the filling xwidget XW the size of W's text area.  Return true if
+   that changed its size.  Input is blocked.  */
+static bool
+xwidget_fill_window (struct xwidget *xw, struct window *w)
+{
+  int width, height;
+  xwidget_fill_size (w, &width, &height);
+  if (xw->width == width && xw->height == height)
+    return false;
+  xw->width = width;
+  xw->height = height;
+  xwidget_resize_native (xw);
+  return true;
+}
+
 void
 x_draw_xwidget_glyph_string (struct glyph_string *s)
 {
@@ -2862,6 +2908,26 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
     }
 
   struct xwidget_view *xv = xwidget_view_lookup (xww, s->w);
+
+#ifdef NS_IMPL_COCOA
+  /* Enforce 1 to 1, model and view for macOS Cocoa webkit2.  A window
+     refused the xwidget changes nothing about it, its size included.  */
+  if (!xv && xww->xv && !xwidget_hidden (xww->xv))
+    {
+      message ("You can't share an xwidget (webkit2) among windows.");
+      return;
+    }
+#endif
+
+  /* A filling xwidget takes its window's size before anything below
+     reads it, so no view of it is ever made or placed at another.  */
+  if (xww->fills_window)
+    {
+      block_input ();
+      xwidget_fill_window (xww, s->w);
+      unblock_input ();
+    }
+
   int text_area_x, text_area_y, text_area_width, text_area_height;
   int clip_right;
   int clip_bottom;
@@ -2870,6 +2936,10 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
 
   int x = s->x;
   int y = s->y + (s->height / 2) - (xww->height / 2);
+
+  /* Its place is its window's too, wherever its glyph fell.  */
+  if (xww->fills_window)
+    window_box (s->w, TEXT_AREA, &x, &y, NULL, NULL);
 
   /* Do initialization here in the display loop because there is no
      other time to know things like window placement etc.  Do not
@@ -2882,20 +2952,12 @@ x_draw_xwidget_glyph_string (struct glyph_string *s)
 #elif defined NS_IMPL_COCOA
   if (!xv)
     {
-      /* Enforce 1 to 1, model and view for macOS Cocoa webkit2.  */
+      /* A hidden view in another window gives way to this one.  */
       if (xww->xv)
         {
-          if (xwidget_hidden (xww->xv))
-            {
-              Lisp_Object xvl;
-              XSETXWIDGET_VIEW (xvl, xww->xv);
-              Fdelete_xwidget_view (xvl);
-            }
-          else
-            {
-              message ("You can't share an xwidget (webkit2) among windows.");
-              return;
-            }
+          Lisp_Object xvl;
+          XSETXWIDGET_VIEW (xvl, xww->xv);
+          Fdelete_xwidget_view (xvl);
         }
       xv = xwidget_init_view (xww, s->w, x, y);
     }
@@ -3379,6 +3441,14 @@ A hidden view of XWIDGET in another window is moved to WINDOW.  */)
   if (xwidget_view_lookup (xw, w))
     return Qnil;
 
+  /* The view is made at the size it will be shown at.  */
+  if (xw->fills_window)
+    {
+      block_input ();
+      xwidget_fill_window (xw, w);
+      unblock_input ();
+    }
+
 #ifdef NS_IMPL_COCOA
   /* A webkit2 xwidget has at most one view, so move it.  */
   if (xw->xv)
@@ -3409,6 +3479,9 @@ DEFUN ("xwidget-resize", Fxwidget_resize, Sxwidget_resize, 3, 3, 0,
   int h = check_integer_range (new_height, 0, INT_MAX);
   struct xwidget *xw = XXWIDGET (xwidget);
 
+  if (xw->fills_window)
+    error ("xwidget-resize: XWIDGET fills its window, which alone sizes it");
+
   xw->width = w;
   xw->height = h;
 
@@ -3434,23 +3507,55 @@ DEFUN ("xwidget-resize", Fxwidget_resize, Sxwidget_resize, 3, 3, 0,
 
   redisplay ();
 
-  /* If there is an offscreen widget resize it first.  */
-#ifdef USE_GTK
-  if (xw->widget_osr)
-    {
-      gtk_window_resize (GTK_WINDOW (xw->widgetwindow_osr), xw->width,
-                         xw->height);
-      gtk_widget_set_size_request (GTK_WIDGET (xw->widget_osr), xw->width,
-                                   xw->height);
-
-      gtk_widget_queue_allocate (GTK_WIDGET (xw->widget_osr));
-    }
-#elif defined NS_IMPL_COCOA
-  nsxwidget_resize (xw);
-#endif
+  xwidget_resize_native (xw);
   unblock_input ();
 
   return Qnil;
+}
+
+DEFUN ("xwidget-set-fills-window",
+       Fxwidget_set_fills_window, Sxwidget_set_fills_window,
+       1, 1, 0,
+       doc: /* Make XWIDGET always fill the text area of the window showing it.
+Redisplay gives it that window's size and place whenever it draws it, so
+it is never drawn at another size.  `xwidget-resize' signals an error for
+it from now on.  This cannot be undone.  */)
+  (Lisp_Object xwidget)
+{
+  CHECK_LIVE_XWIDGET (xwidget);
+  XXWIDGET (xwidget)->fills_window = true;
+  return Qnil;
+}
+
+DEFUN ("xwidget-fills-window-p",
+       Fxwidget_fills_window_p, Sxwidget_fills_window_p,
+       1, 1, 0,
+       doc: /* Return t if XWIDGET always fills the window showing it.
+See `xwidget-set-fills-window'.  */)
+  (Lisp_Object xwidget)
+{
+  CHECK_LIVE_XWIDGET (xwidget);
+  return XXWIDGET (xwidget)->fills_window ? Qt : Qnil;
+}
+
+DEFUN ("xwidget-lay-out-in-window",
+       Fxwidget_lay_out_in_window, Sxwidget_lay_out_in_window,
+       2, 2, 0,
+       doc: /* Give the filling XWIDGET the size redisplay would in WINDOW, now.
+The web engine can then lay the page out before it is shown.  Return t if
+that changed its size.  Signal an error unless XWIDGET fills its window
+\(see `xwidget-set-fills-window').  */)
+  (Lisp_Object xwidget, Lisp_Object window)
+{
+  CHECK_LIVE_XWIDGET (xwidget);
+  CHECK_LIVE_WINDOW (window);
+  struct xwidget *xw = XXWIDGET (xwidget);
+  if (!xw->fills_window)
+    error ("xwidget-lay-out-in-window: XWIDGET does not fill its window");
+  block_input ();
+  bool changed = xwidget_fill_window (xw, XWINDOW (window));
+  unblock_input ();
+  return changed ? Qt : Qnil;
 }
 
 
@@ -4082,6 +4187,9 @@ syms_of_xwidget (void)
   defsubr (&Sxwidgetp);
   defsubr (&Sxwidget_live_p);
   defsubr (&Sxwidget_webkit_attach_hidden);
+  defsubr (&Sxwidget_set_fills_window);
+  defsubr (&Sxwidget_fills_window_p);
+  defsubr (&Sxwidget_lay_out_in_window);
   defsubr (&Sxwidget_webkit_process_id);
   DEFSYM (Qxwidgetp, "xwidgetp");
   DEFSYM (Qxwidget_live_p, "xwidget-live-p");
@@ -4180,6 +4288,7 @@ to take effect.  */);
   /* `xwidget-webkit-attach-hidden', the `script-message' event and
      `xwidget-webkit-process-id'.  */
   Fprovide (intern_c_string ("xwidget-agent-repl-pages"), Qnil);
+  Fprovide (intern_c_string ("xwidget-fills-window"), Qnil);
 }
 
 
@@ -4287,6 +4396,28 @@ xwidget_touched (struct xwidget_view *xv)
   return xv->redisplayed;
 }
 
+/* Report the filling xwidget that XV shows in W when redisplay left it
+   at another size than W's text area.  Drawing it sets that size, so this
+   is a bug in redisplay; it is reported once per xwidget, naming both
+   sizes.  */
+static void
+xwidget_check_fill (struct xwidget_view *xv, struct window *w)
+{
+  if (!XWIDGETP (xv->model))
+    return;
+  struct xwidget *xw = XXWIDGET (xv->model);
+  if (NILP (xw->buffer) || !xw->fills_window || xw->fill_mismatch_reported)
+    return;
+  int width, height;
+  xwidget_fill_size (w, &width, &height);
+  if (xw->width == width && xw->height == height)
+    return;
+  xw->fill_mismatch_reported = true;
+  Lisp_Object name = BVAR (XBUFFER (w->contents), name);
+  message ("xwidget: a filling xwidget is %dx%d in the %dx%d window of buffer %s",
+	   xw->width, xw->height, width, height, SSDATA (name));
+}
+
 /* Redisplay has ended, now we should hide untouched xwidgets.  */
 void
 xwidget_end_redisplay (struct window *w, struct glyph_matrix *matrix)
@@ -4328,7 +4459,10 @@ xwidget_end_redisplay (struct window *w, struct glyph_matrix *matrix)
 		     not NULL.  */
 
                   if (xv)
-                    xwidget_touch (xv);
+		    {
+		      xwidget_touch (xv);
+		      xwidget_check_fill (xv, w);
+		    }
 		}
 	  }
     }
