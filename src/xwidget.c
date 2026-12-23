@@ -3380,24 +3380,17 @@ DEFUN ("xwidget-webkit-process-id",
        Fxwidget_webkit_process_id, Sxwidget_webkit_process_id,
        1, 1, 0,
        doc: /* Return the pid of the web content process of webkit XWIDGET.
-Return nil when XWIDGET has no web content process yet.  Signal an
-error when the web engine does not expose the pid.  */)
+Return nil when XWIDGET has no web content process yet, and always on
+WebKitGTK, whose API names no view's process.  */)
   (Lisp_Object xwidget)
 {
   WEBKIT_FN_INIT ();
-  int pid;
-#ifdef USE_GTK
-# if WEBKIT_CHECK_VERSION (2, 40, 0)
-  pid = webkit_web_view_get_web_process_identifier
-    (WEBKIT_WEB_VIEW (xw->widget_osr));
-# else
-  error ("xwidget-webkit-process-id: this WebKitGTK does not expose "
-	 "the web process id");
-# endif
-#elif defined NS_IMPL_COCOA
-  pid = nsxwidget_webkit_process_id (xw);
-#endif
+#ifdef NS_IMPL_COCOA
+  int pid = nsxwidget_webkit_process_id (xw);
   return pid > 0 ? make_fixnum (pid) : Qnil;
+#else
+  return Qnil;
+#endif
 }
 
 DEFUN ("xwidget-webkit-attach-hidden",
