@@ -19,7 +19,7 @@
 
 ;;; Commentary:
 
-;; Tests for the agent-repl page primitives: `xwidget-webkit-attach-hidden',
+;; Tests for the Zettel page primitives: `xwidget-webkit-attach-hidden',
 ;; the `script-message' event and `xwidget-webkit-process-id'.  They need a
 ;; graphical frame, so they are skipped in batch mode.
 
@@ -37,7 +37,7 @@ on an idle host.")
 (defun xwidget-tests--available-p ()
   "Non-nil when this Emacs can show a webkit xwidget."
   (and (featurep 'xwidget-internal)
-       (featurep 'xwidget-agent-repl-pages)
+       (featurep 'xwidget-zettel-pages)
        (display-graphic-p)))
 
 (defun xwidget-tests--wait-for (predicate)
@@ -255,7 +255,7 @@ WebKit learns that the raised frame is no longer occluded a moment after
                    "hidden"))
     (should (< (xwidget-tests--frames-in-a-second xw) 5))))
 
-;;; The agentRepl script message channel
+;;; The zettel script message channel
 
 (defun xwidget-tests--collect-messages (xwidget)
   "Return a function giving the script messages XWIDGET has received.
@@ -278,7 +278,7 @@ Install a callback on XWIDGET that records each message body."
        xw "<html><body>page</body></html>")
       (xwidget-tests--eval-js
        xw "(function () {
-             var h = window.webkit.messageHandlers.agentRepl;
+             var h = window.webkit.messageHandlers.zettel;
              h.postMessage('hello é');
              h.postMessage(42);
              h.postMessage({a: [1, 'x']});
@@ -299,7 +299,7 @@ Install a callback on XWIDGET that records each message body."
                        (xwidget-webkit-callback xw type))))
       (xwidget-tests--load-and-wait xw "<html><body>page</body></html>")
       (xwidget-tests--eval-js
-       xw "window.webkit.messageHandlers.agentRepl.postMessage('x'); 1")
+       xw "window.webkit.messageHandlers.zettel.postMessage('x'); 1")
       (xwidget-tests--wait-for (lambda () event))
       (should (equal event (list 'xwidget-event 'script-message xw "x"))))))
 
@@ -334,9 +334,9 @@ Install a callback on XWIDGET that records each message body."
       (should-not (equal (xwidget-webkit-process-id a)
                          (xwidget-webkit-process-id b))))))
 
-(ert-deftest xwidget-tests-agent-repl-pages-feature ()
+(ert-deftest xwidget-tests-zettel-pages-feature ()
   (skip-unless (featurep 'xwidget-internal))
-  (should (featurep 'xwidget-agent-repl-pages))
+  (should (featurep 'xwidget-zettel-pages))
   (should (fboundp 'xwidget-webkit-attach-hidden))
   (should (fboundp 'xwidget-webkit-process-id)))
 
