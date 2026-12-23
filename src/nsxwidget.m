@@ -99,7 +99,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
         @" AppleWebKit/603.3.8 (KHTML, like Gecko)"
         @" Version/11.0.1 Safari/603.3.8";
       [scriptor addScriptMessageHandler:self name:@"keyDown"];
-      [scriptor addScriptMessageHandler:self name:@"agentRepl"];
+      [scriptor addScriptMessageHandler:self name:@"zettel"];
       WKUserScript *userScript = [[[WKUserScript alloc]
                                     initWithSource:xwScript
                                      injectionTime:
@@ -384,9 +384,9 @@ static NSString *xwScript;
 - (void) userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message
 {
-  if ([message.name isEqualToString:@"agentRepl"])
+  if ([message.name isEqualToString:@"zettel"])
     {
-      /* A page's window.webkit.messageHandlers.agentRepl.postMessage
+      /* A page's window.webkit.messageHandlers.zettel.postMessage
          arrives as a `script-message' xwidget event.  A string body is
          delivered as is, any other body as its JSON text.  */
       id body = message.body;
@@ -671,7 +671,7 @@ nsxwidget_kill (struct xwidget *xw)
         ((XwWebView *) xw->xwWidget).configuration.userContentController;
       [scriptor removeAllUserScripts];
       [scriptor removeScriptMessageHandlerForName:@"keyDown"];
-      [scriptor removeScriptMessageHandlerForName:@"agentRepl"];
+      [scriptor removeScriptMessageHandlerForName:@"zettel"];
 
       if (xw->xv)
         xw->xv->model = Qnil; /* Make sure related view stale.  */

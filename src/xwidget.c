@@ -474,10 +474,10 @@ fails.  */)
 	  WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager
 	    (WEBKIT_WEB_VIEW (xw->widget_osr));
 	  g_signal_connect (G_OBJECT (ucm),
-			    "script-message-received::agentRepl",
+			    "script-message-received::zettel",
 			    G_CALLBACK (webkit_script_message_cb), xw);
 	  webkit_user_content_manager_register_script_message_handler
-	    (ucm, "agentRepl");
+	    (ucm, "zettel");
 #endif
 	  g_signal_connect (G_OBJECT (xw->widget_osr),
 			    "run-file-chooser",
@@ -2740,7 +2740,7 @@ webkit_script_dialog_cb (WebKitWebView *webview,
 
 #ifdef USE_GTK
 #if WEBKIT_CHECK_VERSION (2, 22, 0)
-/* A page's window.webkit.messageHandlers.agentRepl.postMessage reaches
+/* A page's window.webkit.messageHandlers.zettel.postMessage reaches
    Emacs as a `script-message' xwidget event.  A string body is
    delivered as is, any other body as its JSON text.  */
 static void
@@ -4287,7 +4287,7 @@ to take effect.  */);
 
   /* `xwidget-webkit-attach-hidden', the `script-message' event and
      `xwidget-webkit-process-id'.  */
-  Fprovide (intern_c_string ("xwidget-agent-repl-pages"), Qnil);
+  Fprovide (intern_c_string ("xwidget-zettel-pages"), Qnil);
   Fprovide (intern_c_string ("xwidget-fills-window"), Qnil);
 }
 
